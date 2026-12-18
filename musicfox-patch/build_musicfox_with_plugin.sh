@@ -1,42 +1,37 @@
 #!/usr/bin/env bash
-# 动态打补丁并编译 go-musicfox 自动化脚本
-# 不污染 go-musicfox 的原生代码仓库，编译完成后自动还原 git 工作区
+set -euo pipefail
 
-set -e
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+tag=${MUSICFOX_TAG:-v5.4.0}
+repo="$here/go-musicfox"
+out="$here/../target/musicfox"
+url=https://github.com/go-musicfox/go-musicfox.git
 
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-MUSICFOX_DIR="${SCRIPT_DIR}/go-musicfox"
-PATCH_FILE="${SCRIPT_DIR}/lyric_udp.patch"
-MUSICFOX_TAG="${MUSICFOX_TAG:-v5.1.0}"
-
-if [ ! -d "${MUSICFOX_DIR}" ]; then
-    echo "未找到 go-musicfox 目录，正在从 GitHub 克隆..."
-    git clone git@github.com:go-musicfox/go-musicfox.git "${MUSICFOX_DIR}" || \
-    git clone https://github.com/go-musicfox/go-musicfox.git "${MUSICFOX_DIR}"
+if [[ ! -d "$repo" ]]; then
+    timeout 120 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 clone \
+        --depth 1 --branch "$tag" "$url" "$repo"
+elif ! git -C "$repo" rev-parse --verify --quiet "refs/tags/$tag^{commit}" >/dev/null; then
+    timeout 120 git -C "$repo" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=15 fetch \
+        --depth 1 "$url" "refs/tags/$tag:refs/tags/$tag"
 fi
 
-if [ ! -f "${PATCH_FILE}" ]; then
-    echo "错误: 未找到补丁文件 ${PATCH_FILE}"
-    exit 1
+# Build from the tag, never from (or into) the user's working tree.
+mkdir -p "$out"
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/musicfox.XXXXXXXX")
+if command -v trash-put >/dev/null; then
+    trap 'trash-put "$work"' EXIT
 fi
+git -C "$repo" archive "refs/tags/$tag" | tar -x -C "$work"
+cd "$work"
+git apply "$here/lyric_udp.patch"
+cp "$here/lyric_udp.go" internal/ui/
 
-echo "[1/3] 切换至指定版本 ${MUSICFOX_TAG} 并应用 UDP 歌词广播补丁..."
-cd "${MUSICFOX_DIR}"
-git checkout "${MUSICFOX_TAG}"
-git apply "${PATCH_FILE}"
-
-# 捕获退出信号，无论成功或失败均恢复 Git 工作区
-cleanup() {
-    echo "[3/3] 还原 go-musicfox 代码库到原生干净状态 (git checkout)..."
-    git checkout internal/ui/player.go || true
-}
-trap cleanup EXIT
-
-echo "[2/3] 编译 Windows 64位 go-musicfox (musicfox.exe)..."
-# 版本号随 checkout 的 tag 注入（与官方 goreleaser 一致），否则启动会提示发现新版本
-APP_VERSION="$(git describe --tags --abbrev=0)"
-GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc \
-  go build -ldflags "-s -w -X github.com/go-musicfox/go-musicfox/internal/types.AppVersion=${APP_VERSION}" \
-  -o musicfox.exe ./cmd/musicfox.go
-
-echo "编译完成！可执行文件已生成在: ${MUSICFOX_DIR}/musicfox.exe"
+GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=${CC:-x86_64-w64-mingw32-gcc} \
+    go build -mod=vendor -trimpath -buildvcs=false \
+    -ldflags "-s -w -X github.com/go-musicfox/go-musicfox/internal/types.AppVersion=$tag" \
+    -o "$out/musicfox.exe" ./cmd/musicfox.go
+cp LICENSE "$out/LICENSE-musicfox"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    echo "version=$tag" >> "$GITHUB_OUTPUT"
+fi
+printf 'go-musicfox %s: %s/musicfox.exe\n' "$tag" "$out"

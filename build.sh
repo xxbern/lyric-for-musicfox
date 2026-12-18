@@ -122,7 +122,7 @@ build_windows_native() {
     log "  features : ${WIN_FEATURES:-<none>}"
 
     # shellcheck disable=SC2086
-    "${cargo_exe}" build \
+    "${cargo_exe}" build --bin "${BIN_NAME}" \
         $( [[ "${profile}" == "release" ]] && printf -- "--release" ) \
         --target "${TARGET_WIN}" \
         ${feat_args[@]+"${feat_args[@]}"} \
@@ -134,15 +134,7 @@ build_windows_native() {
 
 build_musicfox() {
     local script="${SCRIPT_DIR}/musicfox-patch/build_musicfox_with_plugin.sh"
-    if [[ ! -x "${script}" ]]; then
-        warn "musicfox-patch/build_musicfox_with_plugin.sh not found or not executable; skipping"
-        return 0
-    fi
-    if [[ ! -d "${SCRIPT_DIR}/musicfox-patch/go-musicfox" ]]; then
-        warn "musicfox-patch/go-musicfox/ not present; clone go-musicfox next to it before running"
-        warn "  git clone https://github.com/go-musicfox/go-musicfox musicfox-patch/go-musicfox"
-        return 0
-    fi
+    require git
     require go
     log "Building patched go-musicfox"
     "${script}"

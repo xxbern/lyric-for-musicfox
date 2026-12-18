@@ -60,10 +60,16 @@ fn default_wt() -> WtConfig {
     WtConfig::default()
 }
 fn default_wt_musicfox_path() -> String {
-    "C:\\Users\\xx\\app\\musicfox\\musicfox.exe".into()
+    std::path::PathBuf::from(default_wt_app_dir())
+        .join("musicfox.exe")
+        .to_string_lossy()
+        .into_owned()
 }
 fn default_wt_app_dir() -> String {
-    "C:\\Users\\xx\\app".into()
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.to_string_lossy().into_owned()))
+        .unwrap_or_default()
 }
 pub(crate) fn default_wt_title() -> String {
     "MusicFoxTerminal".into()

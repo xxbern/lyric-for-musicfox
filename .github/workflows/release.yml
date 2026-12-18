@@ -2,119 +2,84 @@ name: Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build-lyric:
-    name: Build & Release lyric-for-musicfox (Windows x86_64)
     runs-on: windows-latest
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-pc-windows-msvc
-
-      - name: Rust Cache
-        uses: Swatinem/rust-cache@v2
-
-      - name: Update Version in Cargo.toml from Tag
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Set package version from tag
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            VERSION="${GITHUB_REF_NAME#v}"
-            echo "Updating Cargo.toml version to $VERSION (from tag $GITHUB_REF_NAME)"
-            sed -i -E "0,/^version = \"[^\"]*\"/s//version = \"$VERSION\"/" Cargo.toml
-          fi
-
-      - name: Build Release Binaries
-        shell: bash
-        run: |
-          cargo build --release --features skia
-          cargo build --release --bin mock_udp_sender
-
-      - name: Package Artifacts
-        shell: pwsh
-        run: |
-          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { 'latest' }
-          $pkgDir = "lyric-for-musicfox-$tag-windows-x86_64"
-          New-Item -ItemType Directory -Path $pkgDir -Force
-
-          Copy-Item "target/release/lyric-for-musicfox.exe" -Destination "$pkgDir/"
-          Copy-Item "target/release/mock_udp_sender.exe" -Destination "$pkgDir/"
-          Copy-Item "README.md" -Destination "$pkgDir/"
-          Copy-Item "LICENSE" -Destination "$pkgDir/"
-
-          $zipName = "lyric-for-musicfox-$tag-windows-x86_64.zip"
-          Compress-Archive -Path "$pkgDir/*" -DestinationPath $zipName -Force
-
-          $hash = (Get-FileHash -Path $zipName -Algorithm SHA256).Hash.ToLower()
-          "$hash  $zipName" | Out-File -FilePath "SHA256SUMS-lyric.txt" -Encoding utf8
-
-      - name: Upload lyric-for-musicfox to Release
-        uses: softprops/action-gh-release@v2
+          version=${GITHUB_REF_NAME#v}
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.+-]+)?$ ]] || exit 1
+          sed -i -E "0,/^version = /s/^version = .*/version = \"$version\"/" Cargo.toml
+          sed -i "/^name = \"lyric-for-musicfox\"$/ { n; s/^version = .*/version = \"$version\"/; }" Cargo.lock
+      - run: cargo build --locked --release --features skia --bin lyric-for-musicfox
+      - uses: actions/upload-artifact@v4
         with:
-          files: |
-            lyric-for-musicfox-*-windows-x86_64.zip
-            target/release/lyric-for-musicfox.exe
-            SHA256SUMS-lyric.txt
-          generate_release_notes: true
-          draft: false
-          prerelease: false
+          name: lyric
+          path: target/release/lyric-for-musicfox.exe
+          if-no-files-found: error
+          compression-level: 0
 
   build-musicfox:
-    name: Build & Release Patched go-musicfox (Windows x86_64)
     runs-on: ubuntu-latest
-    env:
-      MUSICFOX_TAG: 'v5.1.0'
-
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
         with:
-          go-version: 'stable'
-
-      - name: Install MinGW cross-compiler
-        run: |
+          go-version: '1.26.x'
+          cache: false
+      - run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-x86-64 zip
-
-      - name: Clone, Checkout Tag and Patch go-musicfox
-        run: |
-          git clone https://github.com/go-musicfox/go-musicfox.git go-musicfox
-          cd go-musicfox
-          git checkout "${MUSICFOX_TAG}"
-          git apply ../musicfox-patch/lyric_udp.patch
-          APP_VERSION="${MUSICFOX_TAG}"
-          echo "APP_VERSION=${APP_VERSION}" >> $GITHUB_ENV
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc \
-            go build -ldflags "-s -w -X github.com/go-musicfox/go-musicfox/internal/types.AppVersion=${APP_VERSION}" \
-            -o ../musicfox.exe ./cmd/musicfox.go
-
-      - name: Package musicfox Artifacts
-        run: |
-          ZIP_NAME="musicfox-${APP_VERSION}-udp-lyric-windows-x86_64.zip"
-          zip "${ZIP_NAME}" musicfox.exe
-          sha256sum "${ZIP_NAME}" > SHA256SUMS-musicfox.txt
-          echo "ZIP_NAME=${ZIP_NAME}" >> $GITHUB_ENV
-
-      - name: Upload musicfox to Release
-        uses: softprops/action-gh-release@v2
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+      - id: build
+        env:
+          CC: x86_64-w64-mingw32-gcc-posix
+        run: ./build.sh musicfox
+      - uses: actions/upload-artifact@v4
         with:
-          files: |
-            ${{ env.ZIP_NAME }}
-            musicfox.exe
-            SHA256SUMS-musicfox.txt
-          draft: false
-          prerelease: false
+          name: musicfox
+          path: target/musicfox/
+          if-no-files-found: error
+          compression-level: 0
+
+  package:
+    needs: [build-lyric, build-musicfox]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: target/package
+          merge-multiple: true
+      - name: Package Windows x86_64
+        env:
+          VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+          MUSICFOX_TAG: ${{ needs.build-musicfox.outputs.version }}
+        run: bash .github/package.sh
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: windows-x86_64
+          path: target/dist/
+          compression-level: 0
+      - uses: softprops/action-gh-release@v2
+        if: github.ref_type == 'tag'
+        with:
+          fail_on_unmatched_files: true
+          files: target/dist/*
+          generate_release_notes: true

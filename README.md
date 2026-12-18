@@ -24,9 +24,12 @@
 
 ## 构建与安装
 
+首次安装建议下载 Release 中的 `*-windows-x86_64-bundle.zip`，完整解压后运行 `lyric-for-musicfox.exe`。新配置默认使用同目录的 `musicfox.exe`，已有配置保留原路径。只更新其中一个程序时可用独立包，下载后可用对应的 `SHA256SUMS-*.txt` 校验。
+
 ### 环境要求
 - **系统**：Windows 10 (1809+) / Windows 11 (x86_64)
 - **工具链**：Rust 1.75+（`x86_64-pc-windows-msvc`）
+- **可选播放器构建**：Linux / WSL、Git、Go 1.26、MinGW-w64（`x86_64-w64-mingw32-gcc`）。首次构建自动获取 go-musicfox `v5.4.0`，后续从本地标签构建，不改动上游工作区。
 
 ### 常用命令
 
@@ -41,7 +44,9 @@ cargo test
 ./build.sh musicfox
 ```
 
-产物路径：`target/x86_64-pc-windows-msvc/release/lyric-for-musicfox.exe`
+歌词程序：`target/x86_64-pc-windows-msvc/release/lyric-for-musicfox.exe`
+
+补丁播放器：`target/musicfox/musicfox.exe`，手动构建后可将它复制到歌词程序旁。
 
 ---
 
@@ -65,8 +70,7 @@ lyric-for-musicfox.exe --benchmark
 - **右键单击**：弹出菜单（配置 / 重载歌词 / 退出）。
 
 ### 3. go-musicfox 联动
-1. 运行 `./musicfox-patch/build_musicfox_with_plugin.sh` 编译支持 UDP 歌词广播的 `musicfox.exe`；
-2. 在设置面板「go-musicfox」卡片中填入或浏览选择该 `musicfox.exe` 路径。
+官方原版不包含本项目的 UDP 接口。请使用配套的补丁版 `musicfox.exe`，或运行 `./build.sh musicfox` 自行编译。若已配置其他路径，请在设置面板「go-musicfox」中重新选择播放器。歌词和播放控制分别使用本机 UDP 端口 `16501`、`16502`。
 
 ---
 

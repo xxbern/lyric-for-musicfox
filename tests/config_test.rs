@@ -228,11 +228,10 @@ fn test_frame_less_skipped_serializing() {
 #[test]
 fn test_wt_config_defaults_and_roundtrip() {
     let config = Config::default();
-    assert_eq!(
-        config.wt.musicfox_path,
-        "C:\\Users\\xx\\app\\musicfox\\musicfox.exe"
-    );
-    assert_eq!(config.wt.app_dir, "C:\\Users\\xx\\app");
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
+    assert_eq!(config.wt.musicfox_path, dir.join("musicfox.exe").to_string_lossy());
+    assert_eq!(config.wt.app_dir, dir.to_string_lossy());
     assert_eq!(config.wt.title, "MusicFoxTerminal");
 
     let temp_dir = tempfile::tempdir().unwrap();
