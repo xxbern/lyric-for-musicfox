@@ -34,7 +34,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     WS_EX_TRANSPARENT, WS_EX_LAYERED, WS_CAPTION, WS_SYSMENU, WS_MAXIMIZEBOX, WS_MINIMIZEBOX,
     GetSystemMenu, EnableMenuItem, SC_CLOSE, MF_GRAYED, MF_BYCOMMAND, SetLayeredWindowAttributes,
-    GetLayeredWindowAttributes, LWA_ALPHA, LAYERED_WINDOW_ATTRIBUTES_FLAGS, IsWindow, GetWindowTextW,
+    GetClassNameW, GetLayeredWindowAttributes, LWA_ALPHA, LAYERED_WINDOW_ATTRIBUTES_FLAGS, IsWindow, GetWindowTextW,
     EnumWindows, PostMessageW, WM_CLOSE, SW_RESTORE, SW_SHOWNORMAL, EVENT_SYSTEM_MINIMIZESTART,
     WM_NULL, CreatePopupMenu, AppendMenuW, TrackPopupMenuEx, DestroyMenu,
     MF_STRING, MF_SEPARATOR, TPM_TOPALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WNDPROC,
@@ -145,9 +145,9 @@ impl PlatformTray for WindowsBackend {
             .with_tooltip("lyric-for-musicfox")
             .with_icon((*icon_normal).clone())
             .build()
-            .ok();
+            .map_err(|e| e.to_string())?;
 
-        let tray_arc = Arc::new(Mutex::new(tray));
+        let tray_arc = Arc::new(Mutex::new(Some(tray)));
         let flashing = Arc::new(Mutex::new(false));
 
         let (tx, rx) = crossbeam_channel::unbounded();
@@ -226,6 +226,7 @@ pub fn show_tray_popup_menu_for_window(hwnd: HWND, tx: &crossbeam_channel::Sende
             return;
         }
 
+        const ID_WT: usize = 1004;
         const ID_CONFIG: usize = 1001;
         const ID_RELOAD: usize = 1002;
         const ID_QUIT: usize = 1003;
@@ -234,6 +235,7 @@ pub fn show_tray_popup_menu_for_window(hwnd: HWND, tx: &crossbeam_channel::Sende
         let reload_w = to_wstring("重载歌词");
         let quit_w = to_wstring("退出");
 
+        let _ = AppendMenuW(hmenu, MF_STRING, ID_WT, windows::core::w!("启动 / 切换 MusicFox 终端"));
         let _ = AppendMenuW(hmenu, MF_STRING, ID_CONFIG, windows::core::PCWSTR(config_w.as_ptr()));
         let _ = AppendMenuW(hmenu, MF_STRING, ID_RELOAD, windows::core::PCWSTR(reload_w.as_ptr()));
         let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, windows::core::PCWSTR::null());
@@ -269,6 +271,9 @@ pub fn show_tray_popup_menu_for_window(hwnd: HWND, tx: &crossbeam_channel::Sende
         mark_tray_menu_shown();
 
         match cmd_id.0 as usize {
+            ID_WT => {
+                let _ = tx.send(TrayCmd::ToggleWt);
+            }
             ID_CONFIG => {
                 let _ = tx.send(TrayCmd::OpenSettings);
             }
@@ -302,7 +307,7 @@ fn to_wstring(s: &str) -> Vec<u16> {
 unsafe fn clamp_popup_y_to_work_area(pt: POINT) -> i32 {
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 
-    const MENU_ITEMS: i32 = 4; // 配置 / 重载歌词 / 分隔 / 退出 = 4 行
+    const MENU_ITEMS: i32 = 5; // 终端 / 配置 / 重载歌词 / 分隔 / 退出
     let hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
     if hmon.is_invalid() {
         return pt.y;
@@ -1003,41 +1008,36 @@ unsafe extern "system" fn wt_minimizestart_proc(
     _id_event_thread: u32,
     _dwms_event_time: u32,
 ) {
-    if event == EVENT_SYSTEM_MINIMIZESTART {
-        if !hwnd.is_invalid() && IsWindow(hwnd).as_bool() {
-            let target_title = {
-                let guard = get_wt_target_title().lock().unwrap();
-                guard.clone()
-            };
-            let mut buf = [0u16; 512];
-            let len = GetWindowTextW(hwnd, &mut buf);
-            if len > 0 {
-                let text = String::from_utf16_lossy(&buf[..len as usize]);
-                if text.contains(&target_title) {
-                    let hwnd_raw = hwnd.0 as isize;
-                    thread::spawn(move || {
-                        thread::sleep(Duration::from_millis(10));
-                        let target_hwnd = HWND(hwnd_raw as *mut _);
-                        unsafe {
-                            let _ = ShowWindow(target_hwnd, SW_RESTORE);
-                            let _ = SetLayeredWindowAttributes(target_hwnd, COLORREF(0), 0, LWA_ALPHA);
-                        }
-                    });
+    if event != EVENT_SYSTEM_MINIMIZESTART || hwnd.is_invalid() {
+        return;
+    }
+    let title = get_wt_target_title().lock().unwrap().clone();
+    if is_wt_window(hwnd, &title) {
+        let raw = hwnd.0 as isize;
+        slint::Timer::single_shot(Duration::from_millis(10), move || {
+            let hwnd = HWND(raw as *mut _);
+            if is_wt_window(hwnd, &title) {
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
                 }
+                WindowsBackend.set_wt_alpha(hwnd, 0);
             }
-        }
+        });
     }
 }
 
-fn find_window_by_title_contains(target: &str) -> Option<HWND> {
-    let title_w = to_wstring(target);
-    let h = unsafe { FindWindowW(None, windows::core::PCWSTR(title_w.as_ptr())) };
-    if let Ok(hwnd) = h {
-        if !hwnd.is_invalid() && unsafe { IsWindow(hwnd).as_bool() } {
-            return Some(hwnd);
-        }
+fn is_wt_window(hwnd: HWND, target: &str) -> bool {
+    let mut class = [0u16; 64];
+    let mut title = [0u16; 512];
+    let class_len = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    if !class[..class_len].iter().copied().eq("CASCADIA_HOSTING_WINDOW_CLASS".encode_utf16()) {
+        return false;
     }
+    let len = unsafe { GetWindowTextW(hwnd, &mut title) } as usize;
+    crate::services::wt::matches_title(&String::from_utf16_lossy(&title[..len]), target)
+}
 
+fn find_terminal(target: &str) -> Option<HWND> {
     struct SearchContext {
         target: String,
         found: Option<HWND>,
@@ -1049,14 +1049,9 @@ fn find_window_by_title_contains(target: &str) -> Option<HWND> {
 
     unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> windows::Win32::Foundation::BOOL {
         let ctx = &mut *(lparam.0 as *mut SearchContext);
-        let mut buf = [0u16; 512];
-        let len = GetWindowTextW(hwnd, &mut buf);
-        if len > 0 {
-            let text = String::from_utf16_lossy(&buf[..len as usize]);
-            if text.contains(&ctx.target) {
-                ctx.found = Some(hwnd);
-                return windows::Win32::Foundation::BOOL(0);
-            }
+        if is_wt_window(hwnd, &ctx.target) {
+            ctx.found = Some(hwnd);
+            return windows::Win32::Foundation::BOOL(0);
         }
         windows::Win32::Foundation::BOOL(1)
     }
@@ -1069,19 +1064,25 @@ fn find_window_by_title_contains(target: &str) -> Option<HWND> {
 
 impl PlatformWt for WindowsBackend {
     fn find_wt_window(&self, title: &str) -> Option<super::WindowHandle> {
-        find_window_by_title_contains(title)
+        find_terminal(title)
     }
 
     fn launch_wt(&self, app_dir: &str, title: &str, musicfox_path: &str) -> Result<(), String> {
-        let mut cmd = std::process::Command::new("wt.exe");
-        cmd.arg("-w")
-            .arg("new")
-            .arg("-d")
-            .arg(app_dir)
-            .arg("--title")
-            .arg(title)
-            .arg(musicfox_path);
-        cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+        let mut cmd = crate::services::wt::terminal_command(app_dir, title, musicfox_path);
+        match cmd.spawn() {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // 从 Explorer 启动时 PATH 可能不包含 WindowsApps。
+                let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| e.to_string())?;
+                let alias = PathBuf::from(local).join(r"Microsoft\WindowsApps\wt.exe");
+                std::process::Command::new(alias)
+                    .args(cmd.get_args())
+                    .spawn()
+                    .map(|_| ())
+                    .map_err(|err| err.to_string())
+            }
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     fn apply_wt_hosted_style(&self, hwnd: super::WindowHandle) {
@@ -1170,6 +1171,8 @@ impl PlatformWt for WindowsBackend {
             };
             if !hook.is_invalid() {
                 *hook_guard = Some(hook.0 as isize);
+            } else {
+                log::warn!("Failed to install Windows Terminal minimize hook");
             }
         }
     }
