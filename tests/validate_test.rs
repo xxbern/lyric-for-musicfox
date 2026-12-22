@@ -105,3 +105,18 @@ fn musicfox_path_validation() {
         assert!(validate_musicfox_path(&exe.to_string_lossy()).is_ok());
     }
 }
+
+#[test]
+fn taskbar_font_validates_size_and_custom_color() {
+    use lyric_for_musicfox::settings::validate::validate_all;
+    let mut cfg = lyric_for_musicfox::Config::default();
+    for size in [7, 8, 32, 33] {
+        cfg.lyric_style.taskbar_font_size = size;
+        assert_eq!(
+            validate_all(&cfg).iter().any(|(key, _)| key == "taskbar_font_size"),
+            !(8..=32).contains(&size)
+        );
+    }
+    cfg.lyric_style.taskbar_font = Some(toml::from_str("color = 'bad'").unwrap());
+    assert!(validate_all(&cfg).iter().any(|(key, _)| key == "taskbar_font_color"));
+}

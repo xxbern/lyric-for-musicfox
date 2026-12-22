@@ -188,6 +188,10 @@ pub fn is_lyric_update(payload: &UdpLyricPayload) -> bool {
 
 /// Update the shared state with received payload info.
 pub fn apply_to_state(state: &mut LyricState, payload: &UdpLyricPayload) {
+    state.updated = Some(std::time::Instant::now());
+    state.duration_ms = payload.song.duration.max(0);
+    state.favorite = payload.song.is_favorite;
+    state.volume = payload.volume.clamp(0, 100);
     state.playing = payload.playing;
     state.time_ms = payload.time_ms;
     state.song_name = payload.song.name.clone();
@@ -223,8 +227,9 @@ pub fn recv_loop(socket: UdpSocket, ctx: std::sync::Arc<crate::context::AppConte
                             Ok(mut state_guard) => {
                                 let prev_text = state_guard.current_line.text.clone();
                                 let prev_playing = state_guard.playing;
+                                let title_changed = state_guard.song_name != payload.song.name;
                                 apply_to_state(&mut state_guard, &payload);
-                                if prev_text != state_guard.current_line.text
+                                if title_changed || prev_text != state_guard.current_line.text
                                     || prev_playing != state_guard.playing
                                 {
                                     ctx.event_bus
@@ -238,8 +243,9 @@ pub fn recv_loop(socket: UdpSocket, ctx: std::sync::Arc<crate::context::AppConte
                                 let mut state_guard = poisoned.into_inner();
                                 let prev_text = state_guard.current_line.text.clone();
                                 let prev_playing = state_guard.playing;
+                                let title_changed = state_guard.song_name != payload.song.name;
                                 apply_to_state(&mut state_guard, &payload);
-                                if prev_text != state_guard.current_line.text
+                                if title_changed || prev_text != state_guard.current_line.text
                                     || prev_playing != state_guard.playing
                                 {
                                     ctx.event_bus

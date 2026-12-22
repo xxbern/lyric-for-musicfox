@@ -6,13 +6,18 @@
 +	"net"
  	"strconv"
  	"sync"
-@@ -86,4 +87,5 @@
+@@ -45,3 +46,4 @@
+ type CtrlSignal struct {
++	udpSelect   func()
+ 	Type        CtrlType
+ 	Duration    time.Duration
+@@ -86,4 +88,5 @@
 
  	lyricService *lyric.Service
 +	lyricConn    net.Conn
 
  	playErrCount int // 错误计数，当错误连续超过5次，停止播放
-@@ -144,4 +146,10 @@
+@@ -144,4 +147,10 @@
 
  	p.renderTicker = newTickerByPlayer(p)
 +
@@ -23,14 +28,20 @@
 +	errorx.WaitGoStart(func() { startUdpCommandListener(ctx, p) })
 
  	// remote control
-@@ -1013,5 +1021,5 @@
+@@ -907,3 +916,5 @@
+ 	switch signal.Type {
++	case "UDPSelect":
++		signal.udpSelect()
+ 	case CtrlPaused:
+ 		p.Pause()
+@@ -1013,5 +1024,5 @@
  func (p *Player) updateDesktopLyrics() {
  	dl := p.netease.DesktopLyrics()
 -	if dl == nil {
 +	if dl == nil && p.lyricConn == nil {
  		return
  	}
-@@ -1021,4 +1029,10 @@
+@@ -1021,4 +1032,10 @@
  	hasContent := curLine.Text != "" || len(curLine.Words) > 0
  	currentTimeMs := p.PassedTime().Milliseconds()
 +	if p.lyricConn != nil {

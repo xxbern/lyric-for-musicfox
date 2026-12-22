@@ -27,10 +27,12 @@ export component LyricWindow inherits Window {
     }
 
     // —— Rust 侧驱动的属性 ——
+    in-out property <bool> desktop-enabled: true;
     in-out property <string> lyric-text;
     in-out property <length> font-size-px;
     in-out property <string> font-family-name;
     in-out property <int> font-weight;
+    in-out property <bool> font-italic;
     in-out property <brush> text-color;
     in-out property <brush> outline-color;
     in-out property <int> outline-width-px;
@@ -43,6 +45,7 @@ export component LyricWindow inherits Window {
     font-size-px <=> measure.font-size;
     font-family-name <=> measure.font-family;
     font-weight <=> measure.font-weight;
+    font-italic <=> measure.font-italic;
 
     // 静态排版：未超宽居中，超宽靠左对齐，超出部分由 clip 截断隐藏
     // 使用 preferred-width 计算（measure 元素 width=0，不参与窗口布局）
@@ -57,6 +60,7 @@ export component LyricWindow inherits Window {
     callback pointer-released();
 
     Rectangle {
+        visible: root.desktop-enabled;
         width: root.width;
         height: root.height;
         clip: true;
@@ -67,6 +71,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -80,6 +85,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -93,6 +99,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -106,6 +113,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -119,6 +127,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -132,6 +141,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -145,6 +155,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -158,6 +169,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -171,6 +183,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -184,6 +197,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.outline-color;
             width: root.display-w;
             height: root.text-natural-h;
@@ -199,6 +213,7 @@ export component LyricWindow inherits Window {
             font-size: root.font-size-px;
             font-family: root.font-family-name;
             font-weight: root.font-weight;
+            font-italic: root.font-italic;
             color: root.text-color;
             width: root.display-w;
             height: root.text-natural-h;

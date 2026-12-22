@@ -5,6 +5,10 @@ pub mod drag;
 pub mod render;
 pub mod render_cache;
 pub mod scroll;
+#[cfg(any(windows, test))]
+mod taskbar;
+#[cfg(any(windows,test))]
+mod flyout;
 
 use crate::LyricWindow;
 use slint::ComponentHandle;
@@ -41,11 +45,23 @@ struct Runtime {
     drag: DragState,
     cache: RenderCache,
     hwnd: Option<crate::platform::WindowHandle>,
+    #[cfg(windows)]
+    taskbar: Option<taskbar::Taskbar>,
+    #[cfg(windows)]
+    flyout: flyout::Hover,
+    #[cfg(windows)]
+    taskbar_family: Option<String>,
     last_display_check: Instant,
     last_stay_on_top_refresh: Instant,
 }
 
 type Shared<T> = Rc<RefCell<T>>;
+
+#[cfg(windows)]
+fn taskbar_family(config: &Config) -> Option<String> {
+    config.lyric_style.taskbar_font.as_ref()
+        .map(|font| crate::services::font::resolve_runtime_font(&font.family))
+}
 
 fn resolve_initial_position(services: &ServiceHandles, mut config: Config) -> Config {
     let layout = services.monitor.enumerate_screens();
@@ -80,7 +96,7 @@ fn apply_style_properties(
     playing: bool,
 ) {
     app.set_lyric_text(text.into());
-    // 注：Slint Text 无斜体属性，font_italic 暂不支持（与旧版视觉差异点，见迁移文档）
+    app.set_font_italic(cfg.lyric_style.font_italic);
     app.set_font_family_name(family.into());
     app.set_font_size_px(cfg.lyric_style.font_size.max(1.0).into());
     app.set_font_weight(if cfg.lyric_style.font_bold { 700 } else { 400 });
@@ -111,6 +127,7 @@ pub fn run(
     ctx.update_config(config.clone());
 
     let app = LyricWindow::new()?;
+    app.set_desktop_enabled(config.window.desktop_enabled());
     crate::diag::record("slint_created");
 
     let initial_layout = services.monitor.enumerate_screens();
@@ -146,6 +163,12 @@ pub fn run(
         drag: DragState::new(),
         cache: RenderCache::new(),
         hwnd: None,
+        #[cfg(windows)]
+        taskbar: None,
+        #[cfg(windows)]
+        flyout: flyout::Hover::default(),
+        #[cfg(windows)]
+        taskbar_family: taskbar_family(&config),
         last_display_check: Instant::now(),
         last_stay_on_top_refresh: Instant::now(),
     }));
@@ -207,12 +230,12 @@ fn tick(
             .map(|h| h.as_raw());
         if let Ok(raw) = raw {
             if let Some(h) = crate::platform::current().from_raw(raw) {
+                crate::platform::current().install_display_change_hook(h, ctx.clone());
                 services
                     .style
-                    .set_click_through(h, r.config.window.locked);
+                    .set_click_through(h, r.config.window.locked || !r.config.window.desktop_enabled());
                 let target_pos = services.position.get_target_pos();
                 crate::platform::current().apply_outer_position(h, target_pos);
-                crate::platform::current().install_display_change_hook(h, ctx.clone());
                 r.hwnd = Some(h);
                 crate::diag::record("hwnd_hooked");
             }
@@ -235,14 +258,17 @@ fn tick(
     }
 
     // —— 2. 状态快照 ——
-    let (playing, is_placeholder, raw_text) = {
+    let (playing, is_placeholder, raw_text, bar_title) = {
         let guard = ctx.state.read().unwrap_or_else(|p| p.into_inner());
         (
             guard.playing,
             guard.current_line.is_placeholder,
             guard.current_line.text.to_string(),
+            if guard.current_line.is_placeholder { guard.song_name.clone() } else { String::new() },
         )
     };
+    #[cfg(not(windows))]
+    let _ = bar_title;
     let text = if is_placeholder { "......" } else { raw_text.as_str() };
 
     let style_changed = {
@@ -250,6 +276,38 @@ fn tick(
         let family = r.resolved_font_family.clone();
         r.cache.update_key(text, &style, &family, is_placeholder, playing)
     };
+
+    #[cfg(windows)]
+    {
+        if r.config.window.taskbar {
+            let refresh = style_changed || r.scroll.needs_recompute || r.taskbar.is_none();
+            let Runtime { taskbar, config, resolved_font_family, taskbar_family, flyout, .. } = &mut *r;
+            let bar = taskbar.get_or_insert_with(taskbar::Taskbar::start);
+            if refresh {
+                bar.update(
+                    if !is_placeholder {
+                        text
+                    } else if bar_title.is_empty() && config.window.flyout.hover {
+                        "MusicFox"
+                    } else {
+                        &bar_title
+                    },
+                    playing,
+                    &config.lyric_style,
+                    taskbar_family.as_deref().unwrap_or(resolved_font_family),
+                );
+            }
+            flyout.tick(bar.handle(), ctx, services, config);
+        } else {
+            r.flyout = Default::default();
+            r.taskbar = None;
+        }
+    }
+    if !r.config.window.desktop_enabled() {
+        pointer_flags.set(0);
+        r.scroll.needs_recompute = false;
+        return;
+    }
 
     if style_changed || r.scroll.needs_recompute {
         apply_style_properties(app, &r.config, &r.resolved_font_family, text, is_placeholder, playing);
@@ -367,6 +425,9 @@ fn tick(
 
 fn reload_config(app: &LyricWindow, r: &mut Runtime, cfg: Config, ctx: &Arc<AppContext>) {
     r.config = cfg.clone();
+    app.set_desktop_enabled(cfg.window.desktop_enabled());
+    #[cfg(windows)]
+    { r.taskbar_family = taskbar_family(&cfg); }
     r.resolved_font_family =
         crate::services::font::resolve_runtime_font(&cfg.lyric_style.font_family);
     r.scroll.needs_recompute = true;
@@ -397,7 +458,7 @@ fn reload_config(app: &LyricWindow, r: &mut Runtime, cfg: Config, ctx: &Arc<AppC
     ));
 
     if let Some(hwnd) = r.hwnd {
-        crate::platform::current().apply_locked_style(hwnd, cfg.window.locked);
+        crate::platform::current().apply_locked_style(hwnd, cfg.window.locked || !cfg.window.desktop_enabled());
         // Intentionally skip cfg.window.pos_x/y here: the in-memory target_pos
         // (set on drag-release or initial startup) is authoritative at runtime.
         // Applying the stale on-disk coordinates would move the window back to

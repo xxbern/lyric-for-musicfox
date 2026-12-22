@@ -1,13 +1,15 @@
 //! 设置进程入口（方案③ Slint material 风格 GUI + Config 读写 + 私有一次性 pos 查询）
 
 pub mod form;
+#[cfg(any(windows, test))]
+mod work_area;
 pub mod validate;
 
 use crate::error::{AppError, AppResult};
 use crate::instance::{acquire_settings_mutex, release_settings_mutex};
 use crate::path;
 use crate::settings::form::{BootstrapOutcome, FormState};
-use slint::{Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
@@ -139,6 +141,9 @@ fn parse_color_or_default(s: &str, default: (u8, u8, u8)) -> slint::Brush {
 fn update_preview_brushes(app: &SettingsWindowUi) {
     let text_color = parse_color_or_default(&app.get_font_color_text(), (255, 255, 255));
     let outline_color = parse_color_or_default(&app.get_outline_color_text(), (0, 0, 0));
+    app.set_preview_taskbar_color(parse_color_or_default(&app.get_taskbar_color_text(), (255, 255, 255)));
+    app.set_preview_bar_outline(parse_color_or_default(&app.get_bar_outline_text(), (0, 0, 0)));
+    app.set_preview_bar_width(parse_digits_u32(&app.get_bar_width_text()).min(16) as i32);
     app.set_preview_text_color(text_color);
     app.set_preview_outline_color(outline_color);
     // 预览描边宽度：根据 enable 标志 + 文本值同步给 UI；不合法时回退 0
@@ -149,13 +154,35 @@ fn update_preview_brushes(app: &SettingsWindowUi) {
 // —— UI ↔ FormState 双向同步 ——
 
 fn sync_to_ui(app: &SettingsWindowUi, form: &FormState, pos_stale: bool, families: &[String]) {
+    app.set_position_edited(false);
     app.set_win_width_text(form.draft.window.width.to_string().into());
     app.set_win_height_text(form.draft.window.height.to_string().into());
     app.set_pos_x_text(opt_i32_to_text(form.draft.window.pos_x).into());
     app.set_pos_y_text(opt_i32_to_text(form.draft.window.pos_y).into());
     app.set_stay_on_top(form.draft.window.stay_on_top);
     app.set_locked(form.draft.window.locked);
-    app.set_font_size_pt(form.draft.lyric_style.font_size);
+    app.set_taskbar(form.draft.window.taskbar);
+    app.set_dirty(form.dirty);
+    let style = &form.draft.lyric_style;
+    app.set_taskbar_size(style.taskbar_font_size.clamp(8, 32) as f32);
+    app.set_desktop(form.draft.window.desktop_enabled());
+    let popup = &form.draft.window.flyout;
+    app.set_hover_enabled(popup.hover);
+    app.set_pin_enabled(popup.pin);
+    app.set_list_enabled(popup.list);
+    app.set_open_delay(popup.open_ms.min(1500) as f32);
+    app.set_close_delay(popup.close_ms.min(2000) as f32);
+    let bar = crate::window::render::taskbar_style(style);
+    app.set_taskbar_bold(bar.bold);
+    app.set_bar_italic(bar.italic.unwrap_or(style.font_italic));
+    app.set_taskbar_color_text(bar.color.into());
+    app.set_bar_outline_enabled(bar.outline_width > 0);
+    app.set_bar_outline_text(bar.outline_color.as_deref().unwrap_or("#000000").into());
+    app.set_bar_width_text(bar.outline_width.max(1).to_string().into());
+    if let Some(idx) = families.iter().position(|f| f == &bar.family) {
+        app.set_taskbar_font_index(idx as i32);
+    }
+    app.set_font_size_pt(style.font_size);
     app.set_font_bold(form.draft.lyric_style.font_bold);
     app.set_font_italic(form.draft.lyric_style.font_italic);
     app.set_font_color_text(form.draft.lyric_style.font_color.clone().into());
@@ -181,7 +208,6 @@ fn sync_to_ui(app: &SettingsWindowUi, form: &FormState, pos_stale: bool, familie
 
     // 字体家族及下拉索引匹配回填
     let cur_family = &form.draft.lyric_style.font_family;
-    app.set_font_current_value(cur_family.clone().into());
     if let Some(idx) = families.iter().position(|f| f == cur_family) {
         app.set_font_current_index(idx as i32);
     }
@@ -203,6 +229,26 @@ fn sync_from_ui(app: &SettingsWindowUi, form: &mut FormState) {
     d.window.pos_y = parse_opt_i32(&app.get_pos_y_text());
     d.window.stay_on_top = app.get_stay_on_top();
     d.window.locked = app.get_locked();
+    d.window.taskbar = app.get_taskbar();
+    d.window.desktop = Some(app.get_desktop());
+    d.window.flyout = crate::config::FlyoutConfig {
+        hover: app.get_hover_enabled(),
+        pin: app.get_pin_enabled(),
+        list: app.get_list_enabled(),
+        open_ms: app.get_open_delay().round() as u32,
+        close_ms: app.get_close_delay().round() as u32,
+    };
+    d.lyric_style.taskbar_font_size = app.get_taskbar_size().round() as u32;
+    d.lyric_style.taskbar_font = Some(crate::config::TaskbarFont {
+        family: app.get_taskbar_family().to_string(),
+        bold: app.get_taskbar_bold(),
+        color: app.get_taskbar_color_text().to_string(),
+        italic: Some(app.get_bar_italic()),
+        outline_color: app.get_bar_outline_enabled().then(|| app.get_bar_outline_text().to_string()),
+        outline_width: if app.get_bar_outline_enabled() {
+            parse_digits_u32(&app.get_bar_width_text())
+        } else { 0 },
+    });
     d.lyric_style.font_size = app.get_font_size_pt();
     d.lyric_style.font_bold = app.get_font_bold();
     d.lyric_style.font_italic = app.get_font_italic();
@@ -222,9 +268,12 @@ fn sync_from_ui(app: &SettingsWindowUi, form: &mut FormState) {
         d.lyric_style.font_family = family;
     }
     form.mark_dirty();
+    form.toast_until = None;
+    form.toast_text = None;
+    app.set_dirty(true);
+    app.set_save_error("".into());
 }
 
-slint::include_modules!();
 
 /// 设置进程入口。返回进程退出码。
 pub fn run() -> i32 {
@@ -296,30 +345,29 @@ fn run_inner() -> AppResult<()> {
 
     let app = SettingsWindowUi::new().map_err(io_err)?;
 
-    #[cfg(windows)]
-    {
-        use raw_window_handle::HasWindowHandle;
-        if let Ok(handle) = app.window().window_handle().window_handle() {
-            if let raw_window_handle::RawWindowHandle::Win32(h) = handle.as_raw() {
-                let hwnd = windows::Win32::Foundation::HWND(h.hwnd.get() as *mut _);
-                crate::platform::windows::hook_settings_dpi_wnd_proc(hwnd);
-            }
-        }
-    }
-
     // 启动持续位置同步监听器
     let pos_watcher_rx = spawn_continuous_pos_watcher();
     POS_WATCHER_RX.with(|c| *c.borrow_mut() = Some(pos_watcher_rx));
 
     // 字体列表：GDI 枚举零文件加载（P4-R 实测 +0.1MB 瞬时），此处直接就绪
-    let families = crate::services::font::system_families();
+    let mut families = crate::services::font::system_families();
+    // Preserve a configured family even if it isn't installed on this machine.
+    let style = &form.draft.lyric_style;
+    let defaults = crate::config::LyricStyleConfig::default();
+    for family in [&style.font_family, &defaults.font_family].into_iter()
+        .chain(style.taskbar_font.as_ref().map(|font| &font.family))
+    {
+        if !families.contains(family) {
+            families.insert(0, family.clone());
+        }
+    }
     let model = Rc::new(VecModel::<SharedString>::from(
         families
             .iter()
             .map(|s| SharedString::from(s.as_str()))
             .collect::<Vec<SharedString>>(),
     ));
-    app.set_font_model(ModelRc::new(model.clone()));
+    app.set_font_model(ModelRc::new(model));
 
     sync_to_ui(&app, &form, false, &families);
 
@@ -348,10 +396,11 @@ fn run_inner() -> AppResult<()> {
             if let Some(app) = weak.upgrade() {
                 if let Ok(mut f) = fr.try_borrow_mut() {
                     let f = &mut *f;
+                    sync_from_ui(&app, f);
                     match f.flush_and_save_now() {
                         Ok(()) => {
                             app.set_save_error("".into());
-                            f.show_toast("配置已保存，lyric 主进程将重启应用新配置");
+                            f.show_toast("已保存，正在重启歌词窗口");
                             sync_to_ui(&app, f, app.get_pos_stale(), &families_clone);
                         }
                         Err(errors) => {
@@ -365,6 +414,62 @@ fn run_inner() -> AppResult<()> {
                     }
                 }
             }
+        });
+    }
+
+    {
+        let weak = app.as_weak();
+        let fr = form_rc.clone();
+        let fonts = families.clone();
+        app.on_undo_clicked(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut f = fr.borrow_mut();
+            match crate::load_config(&f.config_path).and_then(|cfg| {
+                f.discard_tmp()?;
+                Ok(cfg)
+            }) {
+                Ok(cfg) => {
+                    f.draft = cfg;
+                    f.toast_text = None;
+                    app.set_save_error("".into());
+                    sync_to_ui(&app, &f, app.get_pos_stale(), &fonts);
+                }
+                Err(e) => app.set_save_error(e.to_string().into()),
+            }
+        });
+    }
+    {
+        let weak = app.as_weak();
+        let fr = form_rc.clone();
+        let fonts = families.clone();
+        app.on_reset_clicked(move || {
+            let Some(app) = weak.upgrade() else { return };
+            let mut f = fr.borrow_mut();
+            let d = &mut f.draft;
+            let mut defaults = crate::Config::default();
+            match app.get_nav_index() {
+                0 => {
+                    defaults.lyric_style.taskbar_font = Some(crate::window::render::taskbar_style(&d.lyric_style));
+                    defaults.lyric_style.taskbar_font_size = d.lyric_style.taskbar_font_size;
+                    d.lyric_style = defaults.lyric_style;
+                    defaults.window.desktop = d.window.desktop;
+                    defaults.window.taskbar = d.window.taskbar;
+                    defaults.window.flyout = d.window.flyout.clone();
+                    d.window = defaults.window;
+                }
+                1 => {
+                    d.lyric_style.taskbar_font = Some(crate::window::render::taskbar_style(&defaults.lyric_style));
+                    d.lyric_style.taskbar_font_size = defaults.lyric_style.taskbar_font_size;
+                }
+                2 => d.window.flyout = defaults.window.flyout,
+                _ => {
+                    d.wt.musicfox_path = defaults.wt.musicfox_path;
+                    d.system.log_enabled = defaults.system.log_enabled;
+                }
+            }
+            f.mark_dirty();
+            app.set_save_error("".into());
+            sync_to_ui(&app, &f, app.get_pos_stale(), &fonts);
         });
     }
 
@@ -402,25 +507,6 @@ fn run_inner() -> AppResult<()> {
                 if let (Some(app), Ok(mut f)) = (weak.upgrade(), fr.try_borrow_mut()) {
                     f.show_toast("无法定位 go-musicfox 数据目录");
                     let _ = app;
-                }
-            }
-        });
-    }
-
-    {
-        let fr = form_rc.clone();
-        let weak = app.as_weak();
-        let model_clone = model.clone();
-        app.on_font_selected(move |idx| {
-            if let Some(app) = weak.upgrade() {
-                if let Ok(mut f) = fr.try_borrow_mut() {
-                    let f = &mut *f;
-                    if let Some(name) = model_clone.row_data(idx as usize) {
-                        f.draft.lyric_style.font_family = name.to_string();
-                        app.set_font_current_index(idx);
-                        app.set_font_current_value(name);
-                        f.mark_dirty();
-                    }
                 }
             }
         });
@@ -524,6 +610,8 @@ fn run_inner() -> AppResult<()> {
         let weak = app.as_weak();
         let fr = form_rc.clone();
         let pa = pos_applied.clone();
+        #[cfg(windows)]
+        let mut area = work_area::WorkArea::default();
         timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(100),
@@ -532,15 +620,19 @@ fn run_inner() -> AppResult<()> {
                 if let Ok(mut f) = fr.try_borrow_mut() {
                     let f = &mut *f;
 
+                    #[cfg(windows)]
+                    area.check(app.window());
                     // pos 查询应答（一次性）
                     if !pa.get() {
                         if let Some(rx) = POS_RX.with(|c| c.borrow_mut().take()) {
                             match rx.try_recv() {
                                 Ok(PosQueryResult::Live(x, y)) => {
-                                    f.draft.window.pos_x = x;
-                                    f.draft.window.pos_y = y;
-                                    app.set_pos_x_text(opt_i32_to_text(x).into());
-                                    app.set_pos_y_text(opt_i32_to_text(y).into());
+                                    if !app.get_position_edited() {
+                                        f.draft.window.pos_x = x;
+                                        f.draft.window.pos_y = y;
+                                        app.set_pos_x_text(opt_i32_to_text(x).into());
+                                        app.set_pos_y_text(opt_i32_to_text(y).into());
+                                    }
                                     app.set_pos_stale(false);
                                     pa.set(true);
                                 }
@@ -564,7 +656,7 @@ fn run_inner() -> AppResult<()> {
                             while let Ok(res) = rx.try_recv() {
                                 match res {
                                     PosQueryResult::Live(x, y) => {
-                                        if f.draft.window.pos_x != x || f.draft.window.pos_y != y {
+                                        if !app.get_position_edited() && (f.draft.window.pos_x != x || f.draft.window.pos_y != y) {
                                             f.draft.window.pos_x = x;
                                             f.draft.window.pos_y = y;
                                             app.set_pos_x_text(opt_i32_to_text(x).into());

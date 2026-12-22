@@ -268,3 +268,63 @@ send_port = 16502
     let loaded = load_config(&path).unwrap();
     assert_eq!(loaded.wt, lyric_for_musicfox::config::WtConfig::default());
 }
+
+#[test]
+fn taskbar_is_opt_in_and_preserves_desktop_coordinates() {
+    let mut cfg: Config = toml::from_str("[window]\npos_x = -640\npos_y = 120").unwrap();
+    assert!(!cfg.window.taskbar);
+    cfg.window.taskbar = true;
+    let saved = toml::to_string(&cfg).unwrap();
+    let loaded: Config = toml::from_str(&saved).unwrap();
+    assert!(loaded.window.taskbar);
+    assert_eq!((loaded.window.pos_x, loaded.window.pos_y), (Some(-640), Some(120)));
+}
+
+#[test]
+fn vertical_windows_fonts_load_as_horizontal_faces() {
+    for (stored, expected) in [
+        ("@微软雅黑", "微软雅黑"),
+        (" @Microsoft YaHei ", "Microsoft YaHei"),
+        ("@SimSun", "SimSun"),
+        ("@", "Microsoft YaHei"),
+        ("Noto Sans CJK SC", "Noto Sans CJK SC"),
+    ] {
+        let cfg: Config = toml::from_str(&format!("[lyric_style]\nfont_family = '{stored}'")).unwrap();
+        assert_eq!(cfg.lyric_style.font_family, expected);
+    }
+}
+
+#[test]
+fn taskbar_font_defaults_and_overrides_are_independent() {
+    let mut cfg: Config = toml::from_str("[lyric_style]\nfont_size = 26.0").unwrap();
+    assert_eq!(cfg.lyric_style.taskbar_font_size, 14);
+    assert!(cfg.lyric_style.taskbar_font.is_none());
+
+    cfg.lyric_style.taskbar_font_size = 19;
+    cfg.lyric_style.taskbar_font = Some(toml::from_str(
+        "family = '@SimSun'\nbold = true\ncolor = '#00ffcc'",
+    ).unwrap());
+    let saved = toml::to_string(&cfg).unwrap();
+    let loaded: Config = toml::from_str(&saved).unwrap();
+    assert_eq!(loaded, cfg);
+    assert_eq!(loaded.lyric_style.font_size, 26.0);
+    assert_eq!(loaded.lyric_style.taskbar_font.unwrap().family, "SimSun");
+    assert!(!loaded.lyric_style.font_bold);
+}
+
+#[test]
+fn independent_outputs_preserve_legacy_mode_and_all_four_combinations() {
+    for taskbar in [true, false] {
+        let mut cfg: Config = toml::from_str(&format!("[window]\ntaskbar = {taskbar}")).unwrap();
+        assert_eq!(cfg.window.desktop_enabled(), !taskbar);
+        assert_eq!(cfg.window.flyout.open_ms, 240);
+        for desktop in [true, false] {
+            cfg.window.desktop = Some(desktop);
+            cfg.window.flyout.hover = false;
+            let saved: Config = toml::from_str(&toml::to_string(&cfg).unwrap()).unwrap();
+            assert_eq!(saved.window.desktop_enabled(), desktop);
+            assert_eq!(saved.window.taskbar, taskbar);
+            assert!(!saved.window.flyout.hover);
+        }
+    }
+}

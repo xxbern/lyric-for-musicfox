@@ -4,7 +4,8 @@ fn main() {
     slint_build::compile_with_config("ui/lib.slint", config).unwrap();
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        let _ = std::fs::metadata("assets/icon.ico").expect("missing assets/icon.ico");
+        println!("cargo:rerun-if-changed=assets/icon.ico");
+        println!("cargo:rerun-if-changed=assets/app.manifest");
 
         // 从 Cargo.toml 自动获取版本号，填充生成 app.manifest 与 icon.rc
         let pkg_version = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".into());
@@ -27,8 +28,8 @@ fn main() {
         let rc_path = out_dir.join("icon.rc");
         std::fs::write(&rc_path, rc_content).unwrap();
 
-        embed_resource::compile(&rc_path, embed_resource::NONE)
-            .manifest_optional()
+        embed_resource::compile_for_everything(&rc_path, embed_resource::NONE)
+            .manifest_required()
             .unwrap();
     }
 }

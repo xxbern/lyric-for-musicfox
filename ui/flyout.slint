@@ -1,0 +1,159 @@
+import { ScrollView } from "std-widgets.slint";
+
+component Action inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> solid;
+    in property <bool> selected;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: primary ? 44px : 32px;
+    width: primary ? 44px : 52px;
+    border-radius: primary ? 22px : 9px;
+    background: primary ? #8ae6c9 : selected ? #28443f : hit.has-hover ? #334253 : transparent;
+    opacity: !enabled ? 0.36 : hit.pressed ? 0.7 : 1;
+    if root.icon == "" : Text {
+        text: root.label; color: root.selected ? #8ae6c9 : #dfebf6;
+        horizontal-alignment: center; vertical-alignment: center;
+        font-size: 13px;
+    }
+    if root.icon != "" : Path {
+        width: 21px; height: 21px; commands: root.icon;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        viewbox-width: 24; viewbox-height: 24;
+        fill: root.solid ? (root.primary ? #113932 : root.selected ? #8ae6c9 : #f1f7ff) : transparent;
+        stroke: root.solid ? transparent : root.selected || hit.has-hover ? #8ae6c9 : #dfebf6;
+        stroke-width: root.solid ? 0px : 1.9px;
+        stroke-line-cap: round;
+    }
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    hit := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => {root.clicked();} }
+}
+
+component Line inherits Text {
+    color: #eef4fa; font-size: 14px; overflow: elide;
+    vertical-alignment: center;
+}
+
+component Track inherits Rectangle {
+    in property <float> level;
+    callback dragged(float);
+    height: 20px;
+    out property <bool> dragging: touch.pressed;
+    property <float> display-level: touch.pressed ? clamp(touch.mouse-x / self.width,0,1) : clamp(level,0,1);
+    Rectangle { height: 4px; border-radius: 2px; background: #425163;
+        Rectangle { x: 0; width: parent.width * root.display-level; background: #8ae6c9; border-radius: 2px; }
+    }
+    Rectangle { width: 10px; height: 10px; border-radius: 5px; x: (parent.width - 10px) * root.display-level; background: #baf4e5; }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.dragged(clamp(self.mouse-x / self.width,0,1));
+            }
+        }
+    }
+}
+
+export component FlyoutWindow inherits Window {
+    title: "MusicFox · 正在播放";
+    no-frame: true; always-on-top: true; background: transparent;
+    preferred-width: 380px; preferred-height: 274px;
+    in property <bool> list-below;
+    property <length> controls-height: expanded ? min(274px, self.height) : self.height;
+    in property <string> song;
+    in property <string> artist;
+    in property <string> lyric;
+    in property <string> next-line;
+    in property <bool> playing;
+    out property <bool> dragging;
+    in property <bool> liked;
+    in property <float> progress;
+    in property <string> elapsed;
+    in property <string> total;
+    in property <float> volume;
+    in property <bool> online;
+    in property <bool> can-list;
+    in-out property <bool> pinned;
+    in-out property <bool> expanded;
+    in-out property <bool> volume-open;
+    in property <[string]> rows;
+    in property <int> current: -1;
+    in-out property <length> scroll-y;
+    out property <length> view-height: tracks.height;
+    in property <bool> library;
+    in property <string> message;
+    callback action(string);
+    callback choose(int);
+    callback adjust(bool,float);
+
+    Rectangle {
+        background: #121f2f; border-radius: 18px; border-width: 1px; border-color: #405062; clip: true;
+        Rectangle {
+            visible: root.expanded;
+            height: max(0px, parent.height - root.controls-height); y: root.list-below ? root.controls-height : 0px; clip: true; background: #192735;
+            HorizontalLayout {
+                x: 0; y: 0; width: parent.width; height: 48px; padding: 8px; spacing: 4px;
+                Action { width: 84px; label: "播放清单"; selected: !root.library; clicked => { root.action("queue"); } }
+                Action { width: 84px; label: "我的歌单"; selected: root.library; clicked => { root.action("library"); } }
+                Rectangle {}
+                Line {
+                    width: 174px; horizontal-alignment: right; font-size: 12px;
+                    color: #a4b5c7;
+                    text: root.rows.length == 0 ? "" : root.message;
+                }
+            }
+            if root.rows.length == 0 : Line {
+                x: 8px; y: 48px; height: parent.height - 52px; width: parent.width - 16px;
+                text: root.message; color: #b9c9dc; horizontal-alignment: center;
+            }
+            tracks := ScrollView {
+                x: 10px; y: 48px; width: parent.width - 20px; height: max(0px,parent.height - 52px);
+                horizontal-scrollbar-policy: always-off;
+                viewport-y <=> root.scroll-y;
+                viewport-height: root.rows.length * 44px;
+                viewport-width: self.visible-width;
+                for item[i] in root.rows : Rectangle {
+                    y: i * 44px; height: 44px; width: tracks.visible-width;
+                    background: touch.has-hover ? #314455 : root.current == i ? #25413f : transparent;
+                    border-radius: 9px;
+                    Line { x: 12px; width: parent.width - 24px; text: item; color: root.current == i ? #8ae6c9 : #dfebf6; }
+                    touch := TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+                }
+            }
+        }
+        Rectangle {
+            height: root.controls-height; y: root.list-below ? 0px : parent.height - self.height;
+            Rectangle {
+                height: 96px; y: 0; clip: true;
+                Image { source: @image-url("../assets/dusk.png"); image-fit: cover; }
+                Rectangle { background: @linear-gradient(180deg, #121f2f33, #121f2f); }
+            }
+            Line { x: 20px; y: 16px; width: parent.width - 162px; height: 28px; text: root.song; font-size: 18px; font-weight: 600; }
+            Line { x: 20px; y: 46px; width: parent.width - 162px; height: 21px; text: root.artist; font-size: 13px; color: #becdd9; }
+            Action { x: parent.width - 92px; width: 36px; y: 16px; icon: "M14 3L21 10 M15 4L8 9L4 9L15 20L15 16L20 9 M10 14L3 21"; label: root.pinned ? "已固定" : "固定"; selected: root.pinned; clicked => { root.pinned = !root.pinned; } }
+            Action { x: parent.width - 50px; width: 36px; y: 16px; icon: "M5 5L19 19 M19 5L5 19"; label: "关闭"; clicked => { root.action("close"); } }
+            Line { x: 18px; width: parent.width - 36px; y: 81px; height: 32px; text: root.lyric; font-size: 19px; font-weight: 600; color: #8ae6c9; horizontal-alignment: center; }
+            Line { x: 18px; width: parent.width - 36px; y: 118px; height: 24px; text: root.next-line; color: #a4b5c7; horizontal-alignment: center; }
+            if root.online : Rectangle {
+                x: 20px; width: parent.width - 40px; y: 155px; height: 110px;
+                Track { changed dragging => {root.dragging = self.dragging;} y: 0; level: root.volume-open ? root.volume : root.progress; dragged(v) => {root.adjust(root.volume-open,v);} }
+                Line { x: 0; width: parent.width; y: 18px; height: 18px; font-size: 11px; text: root.volume-open ? "音量" : root.elapsed; color: #9eb4ca; }
+                Line { x: 0; width: parent.width; y: 18px; height: 18px; font-size: 11px; text: root.volume-open ? round(100 * root.volume) + "%" : root.total; color: #9eb4ca; horizontal-alignment: right; }
+                HorizontalLayout {
+                    y: 44px; height: 44px; alignment: space-between;
+                    Action { y: 6px; label: "音量"; icon: "M3 9H7L12 5V19L7 15H3Z M16 8Q20 12 16 16 M19 5Q26 12 19 19"; selected: root.volume-open; clicked => { root.volume-open = !root.volume-open; } }
+                    Action { y: 6px; label: "上一曲"; solid: true; icon: "M4 4H7V20H4Z M20 4L8 12L20 20Z"; clicked => { root.action("previous"); } }
+                    Action { primary: true; label: root.playing ? "暂停" : "播放"; solid: true; icon: root.playing ? "M5 3H10V21H5Z M14 3H19V21H14Z" : "M6 3L21 12L6 21Z"; clicked => { root.action("toggle"); } }
+                    Action { y: 6px; label: "下一曲"; solid: true; icon: "M4 4L16 12L4 20Z M17 4H20V20H17Z"; clicked => { root.action("next"); } }
+                    Action { y: 6px; label: "列表"; icon: "M3 5H21 M3 12H14 M3 19H12 M17 11L22 15L17 19Z"; selected: root.expanded; enabled: root.can-list; clicked => { root.action("list"); } }
+                }
+            }
+            if root.online : Action { x: parent.width - 134px; y: 16px; width: 36px; solid: root.liked; icon: "M12 21L4 13C-2 6 7 0 12 6C17 0 26 6 20 13Z"; label: root.liked ? "已喜欢" : "喜欢"; selected: root.liked; clicked => {root.action("like");} }
+            if !root.online && root.can-list : Action { x: 218px; width: 108px; y: 194px; label: "播放清单"; selected: root.expanded; clicked => {root.action("list");} }
+            if !root.online : Action { x: root.can-list ? 54px : (parent.width - self.width)/2; width: 155px; y: 194px; selected: true; label: "打开 MusicFox"; clicked => {root.action("launch");} }
+        }
+    }
+}

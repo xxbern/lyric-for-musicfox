@@ -118,27 +118,13 @@ impl PlatformInstance for WindowsBackend {
 
 impl PlatformTray for WindowsBackend {
     fn init(&self, event_bus: crate::event_bus::EventBus) -> Result<(Option<TrayHandle>, crossbeam_channel::Receiver<TrayCmd>), String> {
-        let icon_normal = tray_icon::Icon::from_resource(1, None)
-            .unwrap_or_else(|e| {
-                log::warn!("Failed to load normal tray icon: {e:?}, falling back to default blue icon");
-                let mut rgba = Vec::new();
-                for _ in 0..(16 * 16) {
-                    rgba.extend_from_slice(&[0, 120, 215, 255]);
-                }
-                tray_icon::Icon::from_rgba(rgba, 16, 16).unwrap()
-            });
-        let icon_normal = Rc::new(icon_normal);
-
-        let icon_gray = tray_icon::Icon::from_resource(1, None)
-            .unwrap_or_else(|e| {
-                log::warn!("Failed to load gray tray icon: {e:?}, falling back to default gray icon");
-                let mut rgba = Vec::new();
-                for _ in 0..(16 * 16) {
-                    rgba.extend_from_slice(&[128, 128, 128, 128]);
-                }
-                tray_icon::Icon::from_rgba(rgba, 16, 16).unwrap()
-            });
-        let icon_gray = Rc::new(icon_gray);
+        // Use the same wave as the settings header, including on high-DPI taskbars.
+        let size = unsafe { GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CXSMICON) }.max(16) as u32;
+        let wave = tray_icon::Icon::from_resource(1, Some((size, size)))
+            .or_else(|_| tray_icon::Icon::from_resource(1, None))
+            .map_err(|e| format!("Cannot load tray icon: {e}"))?;
+        let icon_normal = Rc::new(wave);
+        let icon_gray = icon_normal.clone();
 
         // 不挂载 with_menu，确保左键点击绝对不会激活弹出菜单
         let tray = tray_icon::TrayIconBuilder::new()
@@ -668,93 +654,6 @@ pub unsafe extern "system" fn monitor_wnd_proc(
     }
 }
 
-static PREV_SETTINGS_WND_PROC: OnceLock<Mutex<Option<WNDPROC>>> = OnceLock::new();
-static SETTINGS_DPI_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static SETTINGS_SUGGESTED_SIZE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-pub unsafe extern "system" fn settings_dpi_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    use std::sync::atomic::Ordering;
-    if msg == 0x02E0 { // WM_DPICHANGED = 0x02E0: 跨屏拖拽防震荡处理
-        let is_dragging = (windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x01) as i16) < 0; // VK_LBUTTON = 0x01
-        if is_dragging {
-            let prc = lparam.0 as *const RECT;
-            if !prc.is_null() {
-                let r = *prc;
-                let width = (r.right - r.left) as u32;
-                let height = (r.bottom - r.top) as u32;
-                let packed = ((width as u64) << 32) | (height as u64);
-                SETTINGS_SUGGESTED_SIZE.store(packed, Ordering::SeqCst);
-                SETTINGS_DPI_PENDING.store(true, Ordering::SeqCst);
-            }
-            return LRESULT(0);
-        }
-
-        let prc = lparam.0 as *const RECT;
-        if !prc.is_null() {
-            let r = *prc;
-            let _ = SetWindowPos(
-                hwnd,
-                HWND_TOP,
-                r.left,
-                r.top,
-                r.right - r.left,
-                r.bottom - r.top,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
-        }
-        return LRESULT(0);
-    } else if msg == 0x0232 || msg == 0x0202 { // WM_EXITSIZEMOVE = 0x0232 or WM_LBUTTONUP = 0x0202
-        if SETTINGS_DPI_PENDING.swap(false, Ordering::SeqCst) {
-            let packed = SETTINGS_SUGGESTED_SIZE.swap(0, Ordering::SeqCst);
-            if packed > 0 {
-                let width = (packed >> 32) as i32;
-                let height = (packed & 0xFFFFFFFF) as i32;
-                let mut rect = RECT::default();
-                if unsafe { GetWindowRect(hwnd, &mut rect) }.is_ok() {
-                    let _ = SetWindowPos(
-                        hwnd,
-                        HWND_TOP,
-                        rect.left,
-                        rect.top,
-                        width,
-                        height,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                }
-            }
-        }
-    }
-    let prev = PREV_SETTINGS_WND_PROC.get().and_then(|m| m.lock().ok().and_then(|g| *g));
-    if let Some(p) = prev {
-        CallWindowProcW(p, hwnd, msg, wparam, lparam)
-    } else {
-        DefWindowProcW(hwnd, msg, wparam, lparam)
-    }
-}
-
-pub fn hook_settings_dpi_wnd_proc(hwnd: HWND) {
-    use windows::Win32::UI::WindowsAndMessaging::GWL_WNDPROC;
-    unsafe {
-        let prev = SetWindowLongPtrW(
-            hwnd,
-            GWL_WNDPROC,
-            settings_dpi_wnd_proc as *const () as isize,
-        );
-        if prev != 0 {
-            let prev_wndproc: WNDPROC = std::mem::transmute(prev);
-            let locker = PREV_SETTINGS_WND_PROC.get_or_init(|| Mutex::new(None));
-            if let Ok(mut guard) = locker.lock() {
-                *guard = Some(prev_wndproc);
-            }
-        }
-    }
-}
-
 impl PlatformShell for WindowsBackend {
     fn reveal_in_file_manager(&self, path: &std::path::Path) {
         let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
@@ -1224,4 +1123,11 @@ pub fn restart_lyric_app() {
             let _ = std::process::Command::new(exe).spawn();
         }
     });
+}
+
+#[test]
+fn tray_wave_loads_at_taskbar_sizes() {
+    for size in [16, 20, 24, 32, 48] {
+        tray_icon::Icon::from_resource(1, Some((size, size))).unwrap();
+    }
 }

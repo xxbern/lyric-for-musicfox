@@ -95,6 +95,25 @@ pub fn validate_all(config: &Config) -> Vec<(String, String)> {
     if let Err(e) = validate_font_size(config.lyric_style.font_size) {
         errors.push(("font_size".into(), e));
     }
+    if !(8..=32).contains(&config.lyric_style.taskbar_font_size) {
+        errors.push(("taskbar_font_size".into(), "任务栏字号须在 8 到 32 之间".into()));
+    }
+    if let Some(font) = &config.lyric_style.taskbar_font {
+        if let Err(e) = validate_font_family(&font.family) {
+            errors.push(("taskbar_font_family".into(), format!("任务栏{e}")));
+        }
+        if let Err(e) = validate_outline_width(font.outline_width) {
+            errors.push(("taskbar_outline_width".into(), format!("任务栏{e}")));
+        }
+        if let Some(color) = &font.outline_color {
+            if let Err(e) = validate_color(color) {
+                errors.push(("taskbar_outline_color".into(), format!("任务栏描边{e}")));
+            }
+        }
+        if let Err(e) = validate_color(&font.color) {
+            errors.push(("taskbar_font_color".into(), format!("任务栏{e}")));
+        }
+    }
     if let Err(e) = validate_outline_width(config.lyric_style.font_outline_width) {
         errors.push(("font_outline_width".into(), e));
     }
@@ -116,6 +135,14 @@ pub fn validate_all(config: &Config) -> Vec<(String, String)> {
 }
 
 pub fn normalize_colors_in_place(config: &mut Config) {
+    if let Some(font) = &mut config.lyric_style.taskbar_font {
+        if let Some(color) = &mut font.outline_color {
+            *color = normalize_color(color);
+        }
+        if is_rrggbb(&font.color) {
+            font.color = normalize_color(&font.color);
+        }
+    }
     if is_rrggbb(&config.lyric_style.font_color) {
         config.lyric_style.font_color = normalize_color(&config.lyric_style.font_color);
     }

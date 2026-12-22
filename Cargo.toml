@@ -1,6 +1,6 @@
 [package]
 name = "lyric-for-musicfox"
-version = "0.2.5"
+version = "0.3.0"
 edition = "2021"
 description = "桌面歌词叠加应用"
 license = "MIT"
@@ -51,6 +51,7 @@ tray-icon = { version = "0.24", default-features = false, features = ["libxdo"] 
 windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_System_Threading",
+    "Win32_System_Com",
     "Win32_Security",
 
     # 提前声明，为 settings 的会话 ID / P4 pipe & activation 接入保留；

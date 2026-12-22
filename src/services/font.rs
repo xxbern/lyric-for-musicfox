@@ -76,7 +76,7 @@ mod imp {
                     .position(|&c| c == 0)
                     .unwrap_or(LF_FACESIZE);
                 let s = String::from_utf16_lossy(&e.lfFaceName[..end]);
-                if !s.is_empty() {
+                if !s.is_empty() && !s.starts_with('@') {
                     names.push(s);
                 }
             }

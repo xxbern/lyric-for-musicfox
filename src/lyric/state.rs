@@ -6,6 +6,10 @@ use std::sync::Arc;
 pub struct LyricState {
     pub current_line: LineInfo,
     pub next_line: LineInfo,
+    pub updated: Option<std::time::Instant>,
+    pub duration_ms: i64,
+    pub favorite: bool,
+    pub volume: i32,
     pub song_name: String,
     pub song_artist: String,
     pub playing: bool,

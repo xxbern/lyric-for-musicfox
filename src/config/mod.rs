@@ -29,6 +29,22 @@ fn default_false() -> bool {
 fn default_font_family() -> String {
     "Microsoft YaHei".into()
 }
+// GDI exposes vertical CJK faces as @Family. Using one for a horizontal
+// line turns each glyph sideways, even when CreateFontW specifies zero rotation.
+fn de_horizontal_font<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let name = String::deserialize(d)?;
+    let horizontal = name.trim().trim_start_matches('@').trim();
+    Ok(if horizontal.is_empty() {
+        default_font_family()
+    } else {
+        horizontal.to_owned()
+    })
+}
+
+fn default_taskbar_font_size() -> u32 {
+    14
+}
+
 fn default_font_size() -> f32 {
     24.0
 }
@@ -147,11 +163,57 @@ pub struct WindowConfig {
     pub frame_less: bool,
     #[serde(default = "default_false")]
     pub locked: bool,
+    #[serde(default)]
+    pub taskbar: bool,
+    /// Missing only in legacy configurations with a single output.
+    #[serde(default)]
+    pub desktop: Option<bool>,
+    #[serde(default)]
+    pub flyout: FlyoutConfig,
+}
+
+impl WindowConfig {
+    pub fn desktop_enabled(&self) -> bool {
+        self.desktop.unwrap_or(!self.taskbar)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FlyoutConfig {
+    pub hover: bool,
+    pub pin: bool,
+    pub list: bool,
+    pub open_ms: u32,
+    pub close_ms: u32,
+}
+
+impl Default for FlyoutConfig {
+    fn default() -> Self {
+        Self { hover: true, pin: false, list: true, open_ms: 240, close_ms: 420 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskbarFont {
+    #[serde(default = "default_font_family", deserialize_with = "de_horizontal_font")]
+    pub family: String,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default = "default_font_color")]
+    pub color: String,
+    // Preview 4 stored italic on the parent style and used automatic outlines.
+    #[serde(default)]
+    pub italic: Option<bool>,
+    #[serde(default)]
+    pub outline_color: Option<String>,
+    #[serde(default = "default_outline_width")]
+    pub outline_width: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LyricStyleConfig {
-    #[serde(default = "default_font_family")]
+    #[serde(default = "default_font_family", deserialize_with = "de_horizontal_font")]
     pub font_family: String,
     #[serde(default = "default_font_size")]
     pub font_size: f32,
@@ -169,6 +231,11 @@ pub struct LyricStyleConfig {
     pub font_outline_color: Option<String>,
     #[serde(default = "default_outline_width")]
     pub font_outline_width: u32,
+    #[serde(default = "default_taskbar_font_size")]
+    pub taskbar_font_size: u32,
+    /// Legacy shared style. First edit persists an independent snapshot.
+    #[serde(default)]
+    pub taskbar_font: Option<TaskbarFont>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -191,6 +258,9 @@ impl Default for WindowConfig {
             stay_on_top: default_true(),
             frame_less: default_true(),
             locked: default_false(),
+            taskbar: false,
+            desktop: None,
+            flyout: FlyoutConfig::default(),
         }
     }
 }
@@ -205,6 +275,8 @@ impl Default for LyricStyleConfig {
             font_color: default_font_color(),
             font_outline_color: default_outline_color(),
             font_outline_width: default_outline_width(),
+            taskbar_font_size: default_taskbar_font_size(),
+            taskbar_font: None,
         }
     }
 }
